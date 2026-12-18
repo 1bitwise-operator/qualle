@@ -10,20 +10,28 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Qualle">
+<link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png">
+<link rel="icon" type="image/png" sizes="512x512" href="icon-512.png">
+<meta property="og:title" content="Leuchtende Qualle">
+<meta property="og:description" content="Eine leuchtende Qualle in schwarzem Wasser. Kippen bewegt das Wasser, Tippen lässt sie schwimmen.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://1bitwise-operator.github.io/qualle/">
+<meta property="og:image" content="https://1bitwise-operator.github.io/qualle/og-image.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
 <style>
 :root{color-scheme:dark}
 html,body{height:100%;margin:0;background:#000;overflow:hidden;overscroll-behavior:none}
 canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:pointer;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
-p{position:fixed;left:16px;right:16px;bottom:calc(18px + env(safe-area-inset-bottom,0px));margin:0;text-align:center;color:#c9d6e6;font:15px/1.4 ui-rounded,"SF Pro Rounded",system-ui,sans-serif;pointer-events:none;transition:opacity 1.6s}
-p.off{opacity:0}
+p{position:fixed;left:16px;right:16px;top:45%;margin:0;text-align:center;color:#c9d6e6;font:15px/1.4 ui-rounded,"SF Pro Rounded",system-ui,sans-serif}
 </style>
 </head>
 <body>
 <canvas id="tank" role="img" aria-label="Eine leuchtende Qualle schwimmt in schwarzem Wasser"></canvas>
-<p id="hint">Kippen bewegt das Wasser, Tippen oder Schütteln lässt sie schwimmen.</p>
 <script>
 {
-const canvas = document.getElementById('tank'), hint = document.getElementById('hint');
+const canvas = document.getElementById('tank');
 const gl = canvas.getContext('webgl2', { alpha: false, antialias: false, powerPreference: 'high-performance' });
 const { sin, cos, PI, min, max, abs, exp, sqrt } = Math, TAU = PI * 2;
 const clamp = (v, a, b) => max(a, min(b, v)), smooth = (a, b, x) => { x = clamp((x - a) / (b - a), 0, 1); return x * x * (3 - 2 * x); };
@@ -145,7 +153,7 @@ precision highp float; in vec2 u; out vec4 o; uniform sampler2D a,b,e;
 void main(){ vec3 c=texture(a,u).rgb+texture(b,u).rgb*.55+texture(e,u).rgb*.6; c=1.-exp(-c*1.5); c=pow(c,vec3(.8));
   float n=fract(sin(dot(gl_FragCoord.xy,vec2(12.9898,78.233)))*43758.5453); o=vec4(max(c-.012,0.)+(n-.5)/255.,1.); }`;
 
-if (!gl) { hint.textContent = 'Dieser Browser kann die Qualle nicht zeichnen, weil WebGL 2 fehlt.'; canvas.remove(); }
+if (!gl) { const p = document.createElement('p'); p.textContent = 'Dieser Browser kann die Qualle nicht zeichnen, weil WebGL 2 fehlt.'; canvas.replaceWith(p); }
 else {
   const prog = (v, f) => { const p = gl.createProgram(); for (const [k, s] of [[gl.VERTEX_SHADER, v], [gl.FRAGMENT_SHADER, f]]) { const x = gl.createShader(k); gl.shaderSource(x, s); gl.compileShader(x); if (!gl.getShaderParameter(x, gl.COMPILE_STATUS)) console.error(gl.getShaderInfoLog(x)); gl.attachShader(p, x); } gl.linkProgram(p); const u = {}; for (let i = 0; i < gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS); i++) { const n = gl.getActiveUniform(p, i).name; u[n] = gl.getUniformLocation(p, n); } return { p, u }; };
   let main, blur, blend, vao, vbo, ibo, T = null, W = 0, H = 0, lost = false;
@@ -244,7 +252,7 @@ else {
   };
   // Tippen: ein Schwimmstoß (Ziehen bewegt das Wasser nicht mehr, das macht jetzt das Kippen)
   canvas.addEventListener('pointerdown', () => { drag = true; });
-  const up = e => { if (e.type === 'pointerup') { ask(); if (drag) swim(); } if (drag) hint.className = 'off'; drag = false; };
+  const up = e => { if (e.type === 'pointerup') { ask(); if (drag) swim(); } drag = false; };
   canvas.addEventListener('pointerup', up); canvas.addEventListener('pointercancel', up); canvas.addEventListener('click', ask); addEventListener('touchend', ask);
   addEventListener('keydown', e => { if (e.key === ' ' || e.key === 'Enter') swim(); const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] }[e.key]; if (d) { S.flowX = clamp(S.flowX + d[0] * 0.4, -1.3, 1.3); S.flowY = clamp(S.flowY + d[1] * 0.4, -1.3, 1.3); } });
   canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); lost = true; }); canvas.addEventListener('webglcontextrestored', () => { lost = false; init(); });
@@ -254,7 +262,6 @@ else {
   const advance = sec => { rest += sec; while (rest >= 1 / 60) { S.leanX += (tiltX - S.leanX) * 0.05; S.leanY += (tiltY - S.leanY) * 0.05; step(1 / 60); rest -= 1 / 60; } };
   const loop = now => { advance(min(0.05, (now - last) / 1000) * calm); last = now; draw(); requestAnimationFrame(loop); };
   requestAnimationFrame(now => { last = now; loop(now); });
-  setTimeout(() => { hint.className = 'off'; }, 9000);
 }
 }
 </script>
