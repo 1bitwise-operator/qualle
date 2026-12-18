@@ -252,7 +252,16 @@ else {
   };
   // Tippen: ein Schwimmstoß (Ziehen bewegt das Wasser nicht mehr, das macht jetzt das Kippen)
   canvas.addEventListener('pointerdown', () => { drag = true; });
-  const up = e => { if (e.type === 'pointerup') { ask(); if (drag) swim(); } drag = false; };
+  // Bildschirm anlassen, solange die Qualle sichtbar ist. iOS gibt die Sperre beim Wegwechseln frei, darum bei Rückkehr neu anfordern
+  let awake = null, waking = false;
+  const stayAwake = async () => {
+    if (awake || waking || document.visibilityState !== 'visible' || !navigator.wakeLock) return;
+    waking = true;
+    try { awake = await navigator.wakeLock.request('screen'); awake.addEventListener('release', () => { awake = null; }); } catch { /* z. B. Stromsparmodus */ }
+    waking = false;
+  };
+  document.addEventListener('visibilitychange', stayAwake); addEventListener('pageshow', stayAwake); stayAwake();
+  const up = e => { if (e.type === 'pointerup') { ask(); stayAwake(); if (drag) swim(); } drag = false; };
   canvas.addEventListener('pointerup', up); canvas.addEventListener('pointercancel', up); canvas.addEventListener('click', ask); addEventListener('touchend', ask);
   addEventListener('keydown', e => { if (e.key === ' ' || e.key === 'Enter') swim(); const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] }[e.key]; if (d) { S.flowX = clamp(S.flowX + d[0] * 0.4, -1.3, 1.3); S.flowY = clamp(S.flowY + d[1] * 0.4, -1.3, 1.3); } });
   canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); lost = true; }); canvas.addEventListener('webglcontextrestored', () => { lost = false; init(); });
