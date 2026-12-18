@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<title>Leuchtende Qualle live</title>
+<meta name="claude:search" content="Eine Vollbild-Animation: eine leuchtende Qualle schwimmt in schwarzem Wasser wie in einem kleinen Aquarium. Ihre Pastell-Neonfarben wechseln langsam. Ziehen mit dem Finger erzeugt eine Strömung, Tippen löst einen Schwimmstoß aus. Jellyfish, Aquarium, Entspannung, Bildschirmschoner, Lavalampe.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#000000">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Qualle">
+<style>
+:root{color-scheme:dark}
+html,body{height:100%;margin:0;background:#000;overflow:hidden;overscroll-behavior:none}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:grab;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+p{position:fixed;left:16px;right:16px;bottom:calc(18px + env(safe-area-inset-bottom,0px));margin:0;text-align:center;color:#c9d6e6;font:15px/1.4 ui-rounded,"SF Pro Rounded",system-ui,sans-serif;pointer-events:none;transition:opacity 1.6s}
+p.off{opacity:0}
+</style>
+</head>
+<body>
+<canvas id="tank" role="img" aria-label="Eine leuchtende Qualle schwimmt in schwarzem Wasser"></canvas>
+<p id="hint">Ziehen bewegt das Wasser, Tippen lässt sie schwimmen. Auf dem Handy: neigen oder schütteln.</p>
+<script>
+{
+const canvas = document.getElementById('tank'), hint = document.getElementById('hint');
+const gl = canvas.getContext('webgl2', { alpha: false, antialias: false, powerPreference: 'high-performance' });
+const { sin, cos, PI, min, max, abs, exp, sqrt } = Math, TAU = PI * 2;
+const clamp = (v, a, b) => max(a, min(b, v)), smooth = (a, b, x) => { x = clamp((x - a) / (b - a), 0, 1); return x * x * (3 - 2 * x); };
+const calm = matchMedia('(prefers-reduced-motion:reduce)').matches ? 0.4 : 1;   // langsamer, wenn weniger Bewegung gewünscht ist
+
+// ---------- Farben: Pastell-Neon, eine Runde dauert gut eine Minute
+const HUES = ['5FFFE3', '6CCBFF', '9D98FF', 'D28DFF', 'FF86D3', 'FF9FBE', '86FFCB'].map(h => [0, 2, 4].map(i => (parseInt(h.slice(i, i + 2), 16) / 255) ** 1.6));
+const ROUND = 75;
+const hue = t => { const x = ((t % 1) + 1) % 1 * HUES.length, i = x | 0, k = x - i, b = HUES[(i + 1) % HUES.length]; return HUES[i].map((v, j) => v + (b[j] - v) * k); };
+
+// ---------- Zustand
+const S = { t: 0, phase: 0.1, x: 0, y: 0, vx: 0, vy: 0, roll: 0, vr: 0, pitch: 0.42, flowX: 0, flowY: 0, leanX: 0, leanY: 0, kick: 0 };
+const PERIOD = 4.2;
+// Ein Schwimmzug: zügig zusammenziehen, langsam wieder öffnen
+const squeeze = p => { p = ((p % 1) + 1) % 1; return p < 0.26 ? smooth(0, 0.26, p) : 1 - smooth(0.26, 0.95, p); };
+
+// Die Glocke als Drehkörper. s: 0 am Scheitel, 1 am Rand. Der Rand folgt dem Scheitel etwas später
+function bell(s, a, k, out) {
+  const c = squeeze(S.phase - 0.1 * s), ang = s * 1.72, flare = s * s;
+  const r = k * (sin(ang) * 1.04 + 0.05 * flare) * (1 - 0.3 * c * flare - 0.05 * c) * (1 + 0.012 * sin(3 * a + S.t * 0.7) * flare);
+  out[0] = r * cos(a); out[2] = r * sin(a);
+  out[1] = k * (cos(ang) * (0.8 + 0.16 * c) + 0.06 * c * s);
+}
+let R = [1, 0, 0, 0, 1, 0, 0, 0, 1];
+function pose() {   // Drehung: um die eigene Achse, zum Betrachter geneigt, zur Seite gekippt
+  const y = S.t * 0.07, p = S.pitch + 0.1 * sin(S.t * 0.21) - S.leanY * 0.25, r = S.roll + 0.14 * sin(S.t * 0.17);
+  const cy = cos(y), sy = sin(y), cp = cos(p), sp = sin(p), cr = cos(r), sr = sin(r);
+  const a = [cy, 0, sy, sp * sy, cp, -sp * cy, -cp * sy, sp, cp * cy];
+  R = [cr * a[0] - sr * a[3], cr * a[1] - sr * a[4], cr * a[2] - sr * a[5], sr * a[0] + cr * a[3], sr * a[1] + cr * a[4], sr * a[2] + cr * a[5], a[6], a[7], a[8]];
+}
+const put = (v, o) => { const [x, y, z] = v; o[0] = R[0] * x + R[1] * y + R[2] * z + S.x; o[1] = R[3] * x + R[4] * y + R[5] * z + S.y; o[2] = R[6] * x + R[7] * y + R[8] * z; };
+
+// ---------- Fäden und Arme: Ketten aus Punkten, die das Wasser bewegt
+let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+const chain = (n, len, o) => ({ n, rest: len / (n - 1), p: new Float32Array(n * 3), q: new Float32Array(n * 3), ph: rnd() * TAU, ...o });
+const hairs = Array.from({ length: 30 }, (_, i) => chain(26, 2.5 + 1.5 * rnd(), { a: (i + 0.5 * rnd()) / 30 * TAU, w: 0.011 + 0.008 * rnd() }));
+const arms = Array.from({ length: 4 }, (_, i) => chain(20, 2.35 + 0.5 * rnd(), { a: i / 4 * TAU + 0.4, w: 0.2 }));
+const tmp = [0, 0, 0], wld = [0, 0, 0];
+const anchor = (c, arm) => { if (arm) { tmp[0] = 0.1 * cos(c.a); tmp[1] = 0.3; tmp[2] = 0.1 * sin(c.a); } else bell(0.985, c.a, 1, tmp); put(tmp, wld); return wld; };
+function settle(c, arm) { const h = anchor(c, arm); for (let i = 0; i < c.n; i++) { c.p[i * 3] = c.q[i * 3] = h[0] * (1 - 0.3 * i / c.n); c.p[i * 3 + 1] = c.q[i * 3 + 1] = h[1] - i * c.rest; c.p[i * 3 + 2] = c.q[i * 3 + 2] = h[2] * (1 - 0.3 * i / c.n); } }
+function move(c, arm, dt, wake) {
+  const { p, q, n, rest, ph } = c, t = S.t, drag = exp(-dt * 2.6), f = dt * dt, h = anchor(c, arm);
+  p[0] = q[0] = h[0]; p[1] = q[1] = h[1]; p[2] = q[2] = h[2];
+  const cx = S.x - 0.6 * sin(S.roll) * -1;
+  for (let i = 1; i < n; i++) {
+    const j = i * 3, u = i / (n - 1), x = p[j], y = p[j + 1], z = p[j + 2];
+    const ax = 0.95 * sin(y * 1.5 + t * 0.75 + ph * 0.25) * u + 0.35 * sin(y * 3.1 - t * 1.1 + ph) * u + S.flowX * 3.2 * (0.4 + u) - (x - cx) * 0.35 + S.leanX * 1.1 * u;
+    const ay = -1.5 - wake * 2.4 + S.flowY * 3.2 * (0.4 + u);
+    const az = 0.7 * sin(y * 1.7 - t * 0.6 + ph * 0.4) * u - z * 0.45;
+    p[j] += (x - q[j]) * drag + ax * f; p[j + 1] += (y - q[j + 1]) * drag + ay * f; p[j + 2] += (z - q[j + 2]) * drag + az * f;
+    q[j] = x; q[j + 1] = y; q[j + 2] = z;
+  }
+  for (let k = 0; k < 5; k++) for (let i = 1; i < n; i++) {
+    const a = i * 3 - 3, b = i * 3, dx = p[b] - p[a], dy = p[b + 1] - p[a + 1], dz = p[b + 2] - p[a + 2], d = sqrt(dx * dx + dy * dy + dz * dz) || 1e-5, e = (d - rest) / d, g = i === 1 ? 0 : 0.5, m = i === 1 ? 1 : 0.5;
+    p[a] += dx * e * g; p[a + 1] += dy * e * g; p[a + 2] += dz * e * g; p[b] -= dx * e * m; p[b + 1] -= dy * e * m; p[b + 2] -= dz * e * m;
+  }
+}
+
+// ---------- Ein Zeitschritt
+function step(dt) {
+  S.t += dt; S.phase += dt / PERIOD * (1 + S.kick * 0.9); S.kick *= exp(-dt * 1.1);
+  const c = squeeze(S.phase), p = ((S.phase % 1) + 1) % 1, push = p < 0.3 ? sin(p / 0.3 * PI) : 0;
+  const homeX = 0.16 * sin(S.t * 0.13) + S.leanX * 0.55, homeY = 0.1 * sin(S.t * 0.19) + S.leanY * 0.4;
+  S.vx += ((homeX - S.x) * 1.3 - S.vx * 1.5 + S.flowX * 2.4 - sin(S.roll) * push * 0.5) * dt;
+  S.vy += ((homeY - S.y) * 1.3 - S.vy * 1.5 + S.flowY * 2.4 + push * (0.75 + S.kick * 0.7) - 0.13) * dt;
+  S.x = clamp(S.x + S.vx * dt, -0.7, 0.7); S.y = clamp(S.y + S.vy * dt, -0.6, 0.6);
+  S.vr += ((-S.vx * 0.55 - S.leanX * 0.45 - S.roll) * 2.2 - S.vr * 2) * dt; S.roll += S.vr * dt;
+  const fade = exp(-dt * 1.5); S.flowX *= fade; S.flowY *= fade;
+  pose();
+  for (const h of hairs) move(h, false, dt, push); for (const a of arms) move(a, true, dt, push);
+}
+
+// ---------- WebGL
+const VS = `#version 300 es
+layout(location=0) in vec3 p; layout(location=1) in vec3 n; layout(location=2) in vec2 u;
+uniform vec4 view; out vec3 vn; out vec3 vp; out vec2 vu;
+void main(){ vn=n; vp=p; vu=u; float w=9.-p.z; gl_Position=vec4((p.x)*view.x*9.,(p.y+view.z)*view.y*9.,0.,w); gl_PointSize=view.w*u.x*9./w; }`;
+const FS = `#version 300 es
+precision highp float; in vec3 vn; in vec3 vp; in vec2 vu; out vec4 o;
+uniform int kind; uniform vec3 A,B,C; uniform float t,c;
+float bump(float d,float w){ return exp(-d*d/(w*w)); }
+void main(){
+  vec3 V=normalize(vec3(0.,0.,9.)-vp), N=normalize(vn+1e-6); float f=1.-abs(dot(N,V)); vec3 col=vec3(0.);
+  if(kind==0){                                            // aeussere Glocke
+    float s=vu.x,a=vu.y; float rib=abs(fract(a/6.28318*16.)-.5)*6.28318/16.*max(s,.05);
+    col=A*(.035+.1*f+.95*pow(f,3.2));
+    col+=mix(A,vec3(1.),.35)*bump(rib,.012)*smoothstep(.22,.5,s)*.16;
+    float fork=abs(fract(a/6.28318*64.)-.5)*6.28318/64.; col+=A*bump(fork,.008)*smoothstep(.72,.95,s)*.16;
+    col+=mix(A,C,.5)*smoothstep(.88,1.,s)*.32+vec3(1.)*smoothstep(.975,1.,s)*.16;
+    float sp=fract(sin(dot(floor(vec2(a*26.,s*34.)),vec2(12.9,78.2)))*43758.5); vec2 g=fract(vec2(a*26.,s*34.))-.5; col+=vec3(.9,.95,1.)*step(.9,sp)*bump(length(g),.2)*.11*smoothstep(.1,.3,s);
+    vec3 L=normalize(vec3(-.45,.8,.6)); col+=mix(A,vec3(1.),.6)*pow(max(dot(N,normalize(L+V)),0.),38.)*.3;
+  } else if(kind==1){                                     // innere Glocke mit vier Ringen
+    float s=vu.x,a=vu.y; vec2 q=s*vec2(cos(a),sin(a));
+    col=mix(A,B,.55)*(.02+.05*f+.32*pow(f,2.6));
+    col+=B*bump(s,.36)*.1;
+    vec2 d=abs(q)-vec2(.235); float an=atan(d.y,d.x); float r=length(d)*(1.+.07*sin(an*9.)); float open=1.-.9*bump(abs(an+2.356)<3.14159?an+2.356:6.28318-abs(an+2.356),.5);
+    col+=mix(B,vec3(1.),.12)*bump(r-.145,.026)*open*.7+B*bump(r-.145,.07)*open*.28+B*smoothstep(.16,.05,r)*.16;
+    col+=B*bump(q.x*q.y*6.,.05)*smoothstep(.62,.3,s)*.1;
+  } else if(kind==2){                                     // Arme, wie Spitze
+    float e=abs(vu.x),l=vu.y; float fadeOut=smoothstep(1.,.35,l)*smoothstep(0.,.07,l);
+    col=B*(.07+.22*pow(f,2.)+.1*bump(e,.22))+mix(B,vec3(1.),.4)*smoothstep(.8,1.,e)*.34;
+    col+=mix(B,C,.6)*(.5+.5*sin(l*150.+e*9.))*.05; col*=fadeOut;
+  } else if(kind==3){                                     // Tentakel
+    float e=abs(vu.x),l=vu.y; float bead=.75+.25*sin(l*190.);
+    col=(C*bump(e,.55)*.95+vec3(1.)*bump(e,.25)*.16)*bead*pow(1.-l,1.15);
+  } else { float d=length(gl_PointCoord-.5); col=mix(vec3(.75,.88,1.),A,.35)*smoothstep(.5,0.,d)*vu.y; }
+  o=vec4(col,1.);
+}`;
+const QV = `#version 300 es
+out vec2 u; void main(){ vec2 p=vec2(gl_VertexID==1?3.:-1.,gl_VertexID==2?3.:-1.); u=p*.5+.5; gl_Position=vec4(p,0.,1.); }`;
+const BLUR = `#version 300 es
+precision highp float; in vec2 u; out vec4 o; uniform sampler2D a; uniform vec2 d;
+void main(){ vec3 c=texture(a,u).rgb*.1964; c+=(texture(a,u+d*1.411).rgb+texture(a,u-d*1.411).rgb)*.2969; c+=(texture(a,u+d*3.294).rgb+texture(a,u-d*3.294).rgb)*.0945; c+=(texture(a,u+d*5.176).rgb+texture(a,u-d*5.176).rgb)*.0104; o=vec4(c,1.); }`;
+const MIX = `#version 300 es
+precision highp float; in vec2 u; out vec4 o; uniform sampler2D a,b,e;
+void main(){ vec3 c=texture(a,u).rgb+texture(b,u).rgb*.55+texture(e,u).rgb*.6; c=1.-exp(-c*1.5); c=pow(c,vec3(.8));
+  float n=fract(sin(dot(gl_FragCoord.xy,vec2(12.9898,78.233)))*43758.5453); o=vec4(max(c-.012,0.)+(n-.5)/255.,1.); }`;
+
+if (!gl) { hint.textContent = 'Dieser Browser kann die Qualle nicht zeichnen, weil WebGL 2 fehlt.'; canvas.remove(); }
+else {
+  const prog = (v, f) => { const p = gl.createProgram(); for (const [k, s] of [[gl.VERTEX_SHADER, v], [gl.FRAGMENT_SHADER, f]]) { const x = gl.createShader(k); gl.shaderSource(x, s); gl.compileShader(x); if (!gl.getShaderParameter(x, gl.COMPILE_STATUS)) console.error(gl.getShaderInfoLog(x)); gl.attachShader(p, x); } gl.linkProgram(p); const u = {}; for (let i = 0; i < gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS); i++) { const n = gl.getActiveUniform(p, i).name; u[n] = gl.getUniformLocation(p, n); } return { p, u }; };
+  let main, blur, blend, vao, vbo, ibo, T = null, W = 0, H = 0, lost = false;
+
+  // Netze: Gitter aus Zeilen und Spalten, alle in einem Puffer
+  const grid = (rows, cols) => ({ rows, cols, v: new Float32Array(rows * cols * 8) });
+  const NS = 30, NA = 97, outer = grid(NS, NA), inner = grid(NS, NA), lace = arms.map(() => grid(110, 9)), threads = hairs.map(h => grid(h.n * 2 - 1, 2));
+  const all = [outer, inner, ...lace, ...threads], motes = Array.from({ length: 70 }, () => [rnd() * 2 - 1, rnd() * 2 - 1, rnd() * 5 - 3, 0.5 + rnd(), 0.05 + 0.3 * rnd() ** 2, rnd() * TAU]), dots = new Float32Array(motes.length * 8);
+  let count = 0, idx = []; for (const g of all) { g.base = count; g.first = idx.length; for (let i = 0; i < g.rows - 1; i++) for (let j = 0; j < g.cols - 1; j++) { const a = count + i * g.cols + j, b = a + g.cols; idx.push(a, b, a + 1, a + 1, b, b + 1); } g.size = idx.length - g.first; count += g.rows * g.cols; }
+  const dotBase = count, data = new Float32Array((count + motes.length) * 8);
+
+  function init() {
+    main = prog(VS, FS); blur = prog(QV, BLUR); blend = prog(QV, MIX);
+    vao = gl.createVertexArray(); gl.bindVertexArray(vao); vbo = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, vbo); gl.bufferData(gl.ARRAY_BUFFER, data.byteLength, gl.DYNAMIC_DRAW);
+    [[3, 0], [3, 12], [2, 24]].forEach(([n, o], i) => { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, n, gl.FLOAT, false, 32, o); });
+    ibo = gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibo); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(idx), gl.STATIC_DRAW); gl.bindVertexArray(null); T = null;
+  }
+  const target = (w, h) => { const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null); for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v); const f = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, f); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0); return { t, f, w, h }; };
+  function size() {
+    const d = min(devicePixelRatio || 1, 2), w = max(2, Math.round(canvas.clientWidth * d)), h = max(2, Math.round(canvas.clientHeight * d));
+    if (T && w === W && h === H) return; W = canvas.width = w; H = canvas.height = h;
+    if (T) for (const k of T.list) { gl.deleteTexture(k.t); gl.deleteFramebuffer(k.f); } if (T) { gl.deleteRenderbuffer(T.rb); gl.deleteFramebuffer(T.ms); }
+    const s = target(w, h), q = [4, 4, 12, 12].map(n => target(max(1, w / n | 0), max(1, h / n | 0))), rb = gl.createRenderbuffer(), ms = gl.createFramebuffer();
+    gl.bindRenderbuffer(gl.RENDERBUFFER, rb); gl.renderbufferStorageMultisample(gl.RENDERBUFFER, min(4, gl.getParameter(gl.MAX_SAMPLES)), gl.RGBA8, w, h); gl.bindFramebuffer(gl.FRAMEBUFFER, ms); gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, rb);
+    T = { s, q, rb, ms, list: [s, ...q] };
+  }
+
+  // Normalen aus den Nachbarpunkten
+  function normals(g) { const { v, rows, cols } = g; for (let i = 0; i < rows; i++) for (let j = 0; j < cols; j++) {
+    const o = (i * cols + j) * 8, a = (max(i - 1, 0) * cols + j) * 8, b = (min(i + 1, rows - 1) * cols + j) * 8, c = (i * cols + max(j - 1, 0)) * 8, d = (i * cols + min(j + 1, cols - 1)) * 8;
+    const x = v[b] - v[a], y = v[b + 1] - v[a + 1], z = v[b + 2] - v[a + 2], k = v[d] - v[c], l = v[d + 1] - v[c + 1], m = v[d + 2] - v[c + 2];
+    v[o + 3] = l * z - m * y; v[o + 4] = m * x - k * z; v[o + 5] = k * y - l * x; } }
+  function dome(g, k, drop) { const { v } = g; for (let i = 0; i < NS; i++) for (let j = 0; j < NA; j++) {
+    const a = j / (NA - 1) * TAU, s0 = 0.015 + 0.985 * i / (NS - 1), s = s0 * (1 + (k === 1 ? 0.045 * abs(sin(a * 8)) * s0 ** 8 : 0)), o = (i * NA + j) * 8; bell(s, a, k, tmp); tmp[1] -= drop; put(tmp, wld);
+    v[o] = wld[0]; v[o + 1] = wld[1]; v[o + 2] = wld[2]; v[o + 6] = s0; v[o + 7] = a; } normals(g); }
+  const P = [0, 0, 0], at = (c, u) => { const f = clamp(u, 0, 1) * (c.n - 1), i = min(f | 0, c.n - 2), k = f - i, p = c.p, a = max(i - 1, 0) * 3, b = i * 3, d = b + 3, e = min(i + 2, c.n - 1) * 3; for (let j = 0; j < 3; j++) { const A = p[a + j], B = p[b + j], C = p[d + j], D = p[e + j]; P[j] = 0.5 * (2 * B + (C - A) * k + (2 * A - 5 * B + 4 * C - D) * k * k + (3 * B - A - 3 * C + D) * k * k * k); } return P; };
+  function frill(g, c) { const { v, rows, cols } = g; for (let i = 0; i < rows; i++) {
+    const u = i / (rows - 1), [x, y, z] = at(c, u), w = c.w * (0.28 + 1.1 * smooth(0, 0.28, u)) * (1 - u) ** 0.7 + 0.01, tw = c.a + u * 3.2 + 0.5 * sin(S.t * 0.3 + c.ph), cx = cos(tw), cz = sin(tw);
+    for (let j = 0; j < cols; j++) { const e = j / (cols - 1) * 2 - 1, r = abs(e) ** 1.6, side = e < 0 ? 0 : 2.1, wave = sin(u * 62 + side + c.ph - S.t * 0.8) * 0.5 + sin(u * 27 + side * 2 + S.t * 0.5) * 0.4, o = (i * cols + j) * 8, n = wave * r * w * 0.75, h = e * w * (1 + 0.22 * sin(u * 45 + side + c.ph) * r);
+      v[o] = x + cx * h - cz * n; v[o + 1] = y + 0.05 * r * sin(u * 53 + side); v[o + 2] = z + cz * h + cx * n; v[o + 6] = e; v[o + 7] = u; } } normals(g); }
+  function thread(g, c) { const { v, rows } = g; let [lx, ly] = at(c, 0); for (let i = 0; i < rows; i++) {
+    const u = i / (rows - 1); const [x, y, z] = at(c, u); const [nx, ny] = at(c, min(1, u + 0.03)); let dx = nx - lx, dy = ny - ly; const d = sqrt(dx * dx + dy * dy) || 1, w = c.w * (1 - 0.78 * u) * thick; dx = dx / d * w; dy = dy / d * w;
+    const x0 = P; for (let j = 0; j < 2; j++) { const e = j * 2 - 1, o = (i * 2 + j) * 8; v[o] = x - dy * e; v[o + 1] = y + dx * e; v[o + 2] = z; v[o + 5] = 1; v[o + 6] = e; v[o + 7] = u; } lx = x; ly = y; } }
+  let thick = 1;
+
+  function draw() {
+    if (lost) return; size();
+    const ar = W / H, scale = min(1 / 2.95, ar / 1.72), vx = scale / ar, vy = scale, mid = 1.28;   // die ganze Qualle passt groß und mittig ins Bild
+    thick = clamp(1.5 / (scale * H * 0.5 * 0.014) , 1, 2.2);
+    dome(outer, 1, 0); dome(inner, 0.83, 0.02); arms.forEach((a, i) => frill(lace[i], a)); hairs.forEach((h, i) => thread(threads[i], h));
+    for (const g of all) data.set(g.v, g.base * 8);
+    motes.forEach((m, i) => { m[0] += S.flowX * 0.004; m[1] -= 0.0004 * calm + S.vy * 0.0012 - S.flowY * 0.004; for (const k of [0, 1]) m[k] = ((m[k] + 1.1) % 2.2 + 2.2) % 2.2 - 1.1; const w = (9 - m[2]) / 9, o = i * 8; dots[o] = (m[0] + 0.02 * sin(S.t * 0.3 + m[5])) / vx * w; dots[o + 1] = m[1] / vy * w - mid; dots[o + 2] = m[2]; dots[o + 6] = m[3]; dots[o + 7] = m[4] * (0.7 + 0.3 * sin(S.t * 0.8 + m[5])); });
+    data.set(dots, dotBase * 8);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, T.ms); gl.viewport(0, 0, W, H); gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE);
+    gl.useProgram(main.p); const u = main.u, h = S.t / ROUND; gl.bindVertexArray(vao); gl.bindBuffer(gl.ARRAY_BUFFER, vbo); gl.bufferSubData(gl.ARRAY_BUFFER, 0, data);
+    gl.uniform4f(u.view, vx, vy, mid, 5 * H / canvas.clientHeight); gl.uniform3fv(u.A, hue(h)); gl.uniform3fv(u.B, hue(h + 0.42)); gl.uniform3fv(u.C, hue(h + 0.2));
+    const run = (k, gs) => { gl.uniform1i(u.kind, k); const a = gs[0].first, n = gs.reduce((s, g) => s + g.size, 0); gl.drawElements(gl.TRIANGLES, n, gl.UNSIGNED_SHORT, a * 2); };
+    gl.uniform1i(u.kind, 4); gl.drawArrays(gl.POINTS, dotBase, motes.length); run(3, threads); run(2, lace); run(1, [inner]); run(0, [outer]);
+    gl.bindVertexArray(null); gl.disable(gl.BLEND);
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, T.ms); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, T.s.f); gl.blitFramebuffer(0, 0, W, H, 0, 0, W, H, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+    const pass = (from, to, dx, dy) => { gl.bindFramebuffer(gl.FRAMEBUFFER, to.f); gl.viewport(0, 0, to.w, to.h); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, from.t); gl.uniform2f(blur.u.d, dx / to.w, dy / to.h); gl.drawArrays(gl.TRIANGLES, 0, 3); };
+    gl.useProgram(blur.p); gl.uniform1i(blur.u.a, 0); const [a, b, c, d] = T.q;
+    pass(T.s, b, 1, 0); pass(b, a, 0, 1); pass(a, b, 1.6, 0); pass(b, a, 0, 1.6); pass(a, d, 1, 0); pass(d, c, 0, 1); pass(c, d, 2, 0); pass(d, c, 0, 2);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, W, H); gl.useProgram(blend.p);
+    [[T.s, 'a'], [a, 'b'], [c, 'e']].forEach(([t, n], i) => { gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, t.t); gl.uniform1i(blend.u[n], i); }); gl.drawArrays(gl.TRIANGLES, 0, 3);
+  }
+
+  // ---------- Finger, Maus, Neigung
+  let drag = null, tiltX = 0, tiltY = 0, restB = null;
+  const swim = () => { S.phase = Math.ceil(S.phase); S.kick = 1; };
+  // Neigung wirkt nur dort, wo der Browser der Seite die Sensoren gibt
+  // Im Querformat sind die Achsen des Geräts gegenüber dem Bildschirm vertauscht
+  const turn = () => (((screen.orientation?.angle ?? globalThis.orientation ?? 0) % 360) + 360) % 360;
+  const tilt = e => {
+    if (e.gamma == null || e.beta == null) return;
+    const a = turn(); let side = e.gamma, fore = e.beta;
+    if (a === 90) { side = e.beta; fore = -e.gamma; } else if (a === 270) { side = -e.beta; fore = e.gamma; } else if (a === 180) { side = -e.gamma; fore = -e.beta; }
+    restB ??= fore; restB += (fore - restB) * 0.004; tiltX = clamp(side / 35, -1, 1); tiltY = clamp((restB - fore) / 35, -1, 1);
+  };
+  addEventListener('deviceorientation', tilt);
+  for (const k of ['orientationchange', 'resize']) addEventListener(k, () => { restB = null; });
+  // Schütteln: ein kräftiger Ruck lässt sie losschwimmen und schiebt das Wasser mit
+  let shook = 0;
+  addEventListener('devicemotion', e => {
+    const m = e.acceleration; if (!m || m.x == null) return;
+    const f = sqrt(m.x * m.x + m.y * m.y + m.z * m.z), now = performance.now();
+    if (f > 13 && now - shook > 1200) { shook = now; swim(); const a = turn(), sx = a === 90 ? m.y : a === 270 ? -m.y : a === 180 ? -m.x : m.x, sy = a === 90 ? -m.x : a === 270 ? m.x : a === 180 ? -m.y : m.y; S.flowX = clamp(S.flowX - sx * 0.05, -1.3, 1.3); S.flowY = clamp(S.flowY - sy * 0.05, -1.3, 1.3); }
+  });
+  // iOS fragt erst nach einer Berührung, ob die Seite die Bewegungssensoren lesen darf
+  let asked = false;
+  const ask = () => {
+    if (asked) return; asked = true;
+    for (const E of [globalThis.DeviceOrientationEvent, globalThis.DeviceMotionEvent]) {
+      try { E?.requestPermission?.().then(r => { if (r !== 'granted') asked = false; }).catch(() => { asked = false; }); } catch { asked = false; }
+    }
+  };
+  canvas.addEventListener('pointerdown', e => { drag = { x: e.clientX, y: e.clientY, t: e.timeStamp, far: 0 }; canvas.setPointerCapture?.(e.pointerId); });
+  canvas.addEventListener('pointermove', e => { if (!drag) return; const k = 1 / min(innerWidth, innerHeight), dx = (e.clientX - drag.x) * k, dy = (e.clientY - drag.y) * k; drag.far += abs(dx) + abs(dy); S.flowX = clamp(S.flowX + dx * 2.2, -1.3, 1.3); S.flowY = clamp(S.flowY - dy * 2.2, -1.3, 1.3); drag.x = e.clientX; drag.y = e.clientY; });
+  const up = e => { if (e.type === 'pointerup') ask(); if (drag && e.type === 'pointerup' && drag.far < 0.03) swim(); if (drag) hint.className = 'off'; drag = null; };
+  canvas.addEventListener('pointerup', up); canvas.addEventListener('pointercancel', up); canvas.addEventListener('click', ask); addEventListener('touchend', ask);
+  addEventListener('keydown', e => { if (e.key === ' ' || e.key === 'Enter') swim(); const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] }[e.key]; if (d) { S.flowX = clamp(S.flowX + d[0] * 0.4, -1.3, 1.3); S.flowY = clamp(S.flowY + d[1] * 0.4, -1.3, 1.3); } });
+  canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); lost = true; }); canvas.addEventListener('webglcontextrestored', () => { lost = false; init(); });
+
+  init(); pose(); hairs.forEach(h => settle(h, false)); arms.forEach(a => settle(a, true)); for (let i = 0; i < 400; i++) step(1 / 60);
+  let last = 0, rest = 0;
+  const advance = sec => { rest += sec; while (rest >= 1 / 60) { S.leanX += (tiltX - S.leanX) * 0.05; S.leanY += (tiltY - S.leanY) * 0.05; step(1 / 60); rest -= 1 / 60; } };
+  const loop = now => { advance(min(0.05, (now - last) / 1000) * calm); last = now; draw(); requestAnimationFrame(loop); };
+  requestAnimationFrame(now => { last = now; loop(now); });
+  setTimeout(() => { hint.className = 'off'; }, 9000);
+}
+}
+</script>
+</body>
+</html>
