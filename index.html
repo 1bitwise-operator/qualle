@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Leuchtende Qualle live</title>
-<meta name="claude:search" content="Eine Vollbild-Animation: eine leuchtende Qualle schwimmt in schwarzem Wasser wie in einem kleinen Aquarium. Ihre Pastell-Neonfarben wechseln langsam. Ziehen mit dem Finger erzeugt eine Strömung, Tippen löst einen Schwimmstoß aus. Jellyfish, Aquarium, Entspannung, Bildschirmschoner, Lavalampe.">
+<meta name="claude:search" content="Eine Vollbild-Animation: eine leuchtende Qualle schwimmt in schwarzem Wasser wie in einem kleinen Aquarium. Ihre Pastell-Neonfarben wechseln langsam. Kippen des Handys erzeugt eine Strömung entgegen der Kipprichtung, Tippen oder Schütteln löst einen Schwimmstoß aus. Jellyfish, Aquarium, Entspannung, Bildschirmschoner, Lavalampe.">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#000000">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -13,14 +13,14 @@
 <style>
 :root{color-scheme:dark}
 html,body{height:100%;margin:0;background:#000;overflow:hidden;overscroll-behavior:none}
-canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:grab;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:pointer;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
 p{position:fixed;left:16px;right:16px;bottom:calc(18px + env(safe-area-inset-bottom,0px));margin:0;text-align:center;color:#c9d6e6;font:15px/1.4 ui-rounded,"SF Pro Rounded",system-ui,sans-serif;pointer-events:none;transition:opacity 1.6s}
 p.off{opacity:0}
 </style>
 </head>
 <body>
 <canvas id="tank" role="img" aria-label="Eine leuchtende Qualle schwimmt in schwarzem Wasser"></canvas>
-<p id="hint">Ziehen bewegt das Wasser, Tippen lässt sie schwimmen. Auf dem Handy: neigen oder schütteln.</p>
+<p id="hint">Kippen bewegt das Wasser, Tippen oder Schütteln lässt sie schwimmen.</p>
 <script>
 {
 const canvas = document.getElementById('tank'), hint = document.getElementById('hint');
@@ -92,6 +92,8 @@ function step(dt) {
   S.x = clamp(S.x + S.vx * dt, -0.7, 0.7); S.y = clamp(S.y + S.vy * dt, -0.6, 0.6);
   S.vr += ((-S.vx * 0.55 - S.leanX * 0.45 - S.roll) * 2.2 - S.vr * 2) * dt; S.roll += S.vr * dt;
   const fade = exp(-dt * 1.5); S.flowX *= fade; S.flowY *= fade;
+  // Kippen treibt das Wasser immer entgegen der Kipprichtung (im Gleichgewicht etwa -lean)
+  S.flowX = clamp(S.flowX - S.leanX * 1.5 * dt, -1.3, 1.3); S.flowY = clamp(S.flowY - S.leanY * 1.5 * dt, -1.3, 1.3);
   pose();
   for (const h of hairs) move(h, false, dt, push); for (const a of arms) move(a, true, dt, push);
 }
@@ -239,9 +241,9 @@ else {
       try { E?.requestPermission?.().then(r => { if (r !== 'granted') asked = false; }).catch(() => { asked = false; }); } catch { asked = false; }
     }
   };
-  canvas.addEventListener('pointerdown', e => { drag = { x: e.clientX, y: e.clientY, t: e.timeStamp, far: 0 }; canvas.setPointerCapture?.(e.pointerId); });
-  canvas.addEventListener('pointermove', e => { if (!drag) return; const k = 1 / min(innerWidth, innerHeight), dx = (e.clientX - drag.x) * k, dy = (e.clientY - drag.y) * k; drag.far += abs(dx) + abs(dy); S.flowX = clamp(S.flowX + dx * 2.2, -1.3, 1.3); S.flowY = clamp(S.flowY - dy * 2.2, -1.3, 1.3); drag.x = e.clientX; drag.y = e.clientY; });
-  const up = e => { if (e.type === 'pointerup') ask(); if (drag && e.type === 'pointerup' && drag.far < 0.03) swim(); if (drag) hint.className = 'off'; drag = null; };
+  // Tippen: ein Schwimmstoß (Ziehen bewegt das Wasser nicht mehr, das macht jetzt das Kippen)
+  canvas.addEventListener('pointerdown', () => { drag = true; });
+  const up = e => { if (e.type === 'pointerup') { ask(); if (drag) swim(); } if (drag) hint.className = 'off'; drag = false; };
   canvas.addEventListener('pointerup', up); canvas.addEventListener('pointercancel', up); canvas.addEventListener('click', ask); addEventListener('touchend', ask);
   addEventListener('keydown', e => { if (e.key === ' ' || e.key === 'Enter') swim(); const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] }[e.key]; if (d) { S.flowX = clamp(S.flowX + d[0] * 0.4, -1.3, 1.3); S.flowY = clamp(S.flowY + d[1] * 0.4, -1.3, 1.3); } });
   canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); lost = true; }); canvas.addEventListener('webglcontextrestored', () => { lost = false; init(); });
