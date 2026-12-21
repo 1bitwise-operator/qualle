@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Leuchtende Qualle live</title>
-<meta name="claude:search" content="Eine Vollbild-Animation: eine leuchtende Qualle schwimmt in schwarzem Wasser wie in einem kleinen Aquarium. Ihre Pastell-Neonfarben wechseln langsam. Kippen des Handys erzeugt eine Strömung entgegen der Kipprichtung, Tippen oder Schütteln löst einen Schwimmstoß aus. Jellyfish, Aquarium, Entspannung, Bildschirmschoner, Lavalampe.">
+<meta name="claude:search" content="Eine Vollbild-Animation: sieben leuchtende Quallen schwimmen in schwarzem Wasser wie in einem Aquarium, manche vorne, manche im Hintergrund. Ihre Pastell-Neonfarben wechseln langsam. Kippen des Handys erzeugt eine Strömung entgegen der Kipprichtung, Tippen oder Schütteln löst einen Schwimmstoß aus. Jellyfish, Aquarium, Entspannung, Bildschirmschoner, Lavalampe.">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#000000">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -13,7 +13,7 @@
 <link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png">
 <link rel="icon" type="image/png" sizes="512x512" href="icon-512.png">
 <meta property="og:title" content="Leuchtende Qualle">
-<meta property="og:description" content="Eine leuchtende Qualle in schwarzem Wasser. Kippen bewegt das Wasser, Tippen lässt sie schwimmen.">
+<meta property="og:description" content="Sieben leuchtende Quallen in schwarzem Wasser. Kippen bewegt das Wasser, Tippen lässt sie schwimmen.">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://1bitwise-operator.github.io/qualle/">
 <meta property="og:image" content="https://1bitwise-operator.github.io/qualle/og-image.png">
@@ -28,7 +28,7 @@ p{position:fixed;left:16px;right:16px;top:45%;margin:0;text-align:center;color:#
 </style>
 </head>
 <body>
-<canvas id="tank" role="img" aria-label="Eine leuchtende Qualle schwimmt in schwarzem Wasser"></canvas>
+<canvas id="tank" role="img" aria-label="Sieben leuchtende Quallen schwimmen in schwarzem Wasser"></canvas>
 <script>
 {
 const canvas = document.getElementById('tank');
@@ -42,41 +42,61 @@ const HUES = ['5FFFE3', '6CCBFF', '9D98FF', 'D28DFF', 'FF86D3', 'FF9FBE', '86FFC
 const ROUND = 75;
 const hue = t => { const x = ((t % 1) + 1) % 1 * HUES.length, i = x | 0, k = x - i, b = HUES[(i + 1) % HUES.length]; return HUES[i].map((v, j) => v + (b[j] - v) * k); };
 
-// ---------- Zustand
-const S = { t: 0, phase: 0.1, x: 0, y: 0, vx: 0, vy: 0, roll: 0, vr: 0, pitch: 0.42, flowX: 0, flowY: 0, leanX: 0, leanY: 0, kick: 0 };
-const PERIOD = 4.2;
+// ---------- Zustand: S ist das Wasser für alle, jede Qualle J hat dazu ihren eigenen
+const S = { t: 0, flowX: 0, flowY: 0, leanX: 0, leanY: 0 };
+// Die Quallen. at: Platz im Bild (-1 bis 1, quer und hoch), z: Tiefe (größer = weiter vorne), hue: Platz im Farbkreis
+const SWARM = [
+  { at: [0.36, -0.34], z: 1.4, hue: 0 },
+  { at: [-0.4, 0.14], z: -1.5, hue: 0.62 },
+  { at: [0.74, 0.4], z: -5, hue: 0.3 },
+  { at: [-0.66, -0.56], z: -7.5, hue: 0.16 },
+  { at: [0.1, 0.56], z: -11, hue: 0.8 },
+  { at: [-0.78, 0.6], z: -15, hue: 0.45 },
+  { at: [-0.12, -0.38], z: -19, hue: 0.05 },
+];
 const DRIFT = 0.15;   // Stärke der ständigen Strömung nach unten
 // Ein Schwimmzug: zügig zusammenziehen, langsam wieder öffnen
 const squeeze = p => { p = ((p % 1) + 1) % 1; return p < 0.26 ? smooth(0, 0.26, p) : 1 - smooth(0.26, 0.95, p); };
 
 // Die Glocke als Drehkörper. s: 0 am Scheitel, 1 am Rand. Der Rand folgt dem Scheitel etwas später
-function bell(s, a, k, out) {
-  const c = squeeze(S.phase - 0.1 * s), ang = s * 1.72, flare = s * s;
-  const r = k * (sin(ang) * 1.04 + 0.05 * flare) * (1 - 0.3 * c * flare - 0.05 * c) * (1 + 0.012 * sin(3 * a + S.t * 0.7) * flare);
-  out[0] = r * cos(a); out[2] = r * sin(a);
+function ring(J, s, k, out) {   // Radius und Höhe
+  const c = squeeze(J.phase - 0.1 * s), ang = s * 1.72, flare = s * s;
+  out[0] = k * (sin(ang) * 1.04 + 0.05 * flare) * (1 - 0.3 * c * flare - 0.05 * c);
   out[1] = k * (cos(ang) * (0.8 + 0.16 * c) + 0.06 * c * s);
 }
-let R = [1, 0, 0, 0, 1, 0, 0, 0, 1];
-function pose() {   // Drehung: um die eigene Achse, zum Betrachter geneigt, zur Seite gekippt
-  const y = S.t * 0.07, p = S.pitch + 0.1 * sin(S.t * 0.21) - S.leanY * 0.25, r = S.roll + 0.14 * sin(S.t * 0.17);
+function bell(J, s, a, k, out) {
+  ring(J, s, k, out); const r = out[0] * (1 + 0.012 * sin(3 * a + J.t * 0.7) * s * s);
+  out[0] = r * cos(a); out[2] = r * sin(a);
+}
+function pose(J) {   // Drehung: um die eigene Achse, zum Betrachter geneigt, zur Seite gekippt
+  const y = J.t * 0.07, p = J.pitch + 0.1 * sin(J.t * 0.21) - S.leanY * 0.25, r = J.roll + 0.14 * sin(J.t * 0.17);
   const cy = cos(y), sy = sin(y), cp = cos(p), sp = sin(p), cr = cos(r), sr = sin(r);
   const a = [cy, 0, sy, sp * sy, cp, -sp * cy, -cp * sy, sp, cp * cy];
-  R = [cr * a[0] - sr * a[3], cr * a[1] - sr * a[4], cr * a[2] - sr * a[5], sr * a[0] + cr * a[3], sr * a[1] + cr * a[4], sr * a[2] + cr * a[5], a[6], a[7], a[8]];
+  J.R = [cr * a[0] - sr * a[3], cr * a[1] - sr * a[4], cr * a[2] - sr * a[5], sr * a[0] + cr * a[3], sr * a[1] + cr * a[4], sr * a[2] + cr * a[5], a[6], a[7], a[8]];
 }
-const put = (v, o) => { const [x, y, z] = v; o[0] = R[0] * x + R[1] * y + R[2] * z + S.x; o[1] = R[3] * x + R[4] * y + R[5] * z + S.y; o[2] = R[6] * x + R[7] * y + R[8] * z; };
+const put = (J, v, o) => { const [x, y, z] = v, R = J.R; o[0] = R[0] * x + R[1] * y + R[2] * z + J.x; o[1] = R[3] * x + R[4] * y + R[5] * z + J.y; o[2] = R[6] * x + R[7] * y + R[8] * z; };
 
 // ---------- Fäden und Arme: Ketten aus Punkten, die das Wasser bewegt
 let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
 const chain = (n, len, o) => ({ n, rest: len / (n - 1), p: new Float32Array(n * 3), q: new Float32Array(n * 3), ph: rnd() * TAU, ...o });
-const hairs = Array.from({ length: 30 }, (_, i) => chain(26, 2.5 + 1.5 * rnd(), { a: (i + 0.5 * rnd()) / 30 * TAU, w: 0.011 + 0.008 * rnd() }));
-const arms = Array.from({ length: 4 }, (_, i) => chain(20, 2.35 + 0.5 * rnd(), { a: i / 4 * TAU + 0.4, w: 0.2 }));
+// Weiter hinten reichen gröbere Netze und weniger Fäden, das spart Rechenzeit
+const detail = z => z > -2 ? { ns: 30, na: 97, rows: 110, cols: 9, hairs: 30 } : z > -8 ? { ns: 22, na: 65, rows: 80, cols: 7, hairs: 22 } : { ns: 16, na: 65, rows: 64, cols: 5, hairs: 16 };
+const jellies = SWARM.map(({ at, z, hue }) => {
+  const lod = detail(z);
+  return {
+    at, z, hue, lod, t: rnd() * 300, phase: rnd(), period: 3.7 + 1.5 * rnd(), kick: 0, wait: -1, pitch: 0.3 + 0.24 * rnd(), R: null,
+    x: 0, y: 0, vx: 0, vy: 0, roll: 0, vr: 0, off: [0, 0, z],
+    hairs: Array.from({ length: lod.hairs }, (_, i) => chain(26, 2.5 + 1.5 * rnd(), { a: (i + 0.5 * rnd()) / lod.hairs * TAU, w: 0.011 + 0.008 * rnd() })),
+    arms: Array.from({ length: 4 }, (_, i) => chain(20, 2.35 + 0.5 * rnd(), { a: i / 4 * TAU + 0.4, w: 0.2 })),
+  };
+});
 const tmp = [0, 0, 0], wld = [0, 0, 0];
-const anchor = (c, arm) => { if (arm) { tmp[0] = 0.1 * cos(c.a); tmp[1] = 0.3; tmp[2] = 0.1 * sin(c.a); } else bell(0.985, c.a, 1, tmp); put(tmp, wld); return wld; };
-function settle(c, arm) { const h = anchor(c, arm); for (let i = 0; i < c.n; i++) { c.p[i * 3] = c.q[i * 3] = h[0] * (1 - 0.3 * i / c.n); c.p[i * 3 + 1] = c.q[i * 3 + 1] = h[1] - i * c.rest; c.p[i * 3 + 2] = c.q[i * 3 + 2] = h[2] * (1 - 0.3 * i / c.n); } }
-function move(c, arm, dt, wake) {
-  const { p, q, n, rest, ph } = c, t = S.t, drag = exp(-dt * 2.6), f = dt * dt, h = anchor(c, arm);
+const anchor = (J, c, arm) => { if (arm) { tmp[0] = 0.1 * cos(c.a); tmp[1] = 0.3; tmp[2] = 0.1 * sin(c.a); } else bell(J, 0.985, c.a, 1, tmp); put(J, tmp, wld); return wld; };
+function settle(J, c, arm) { const h = anchor(J, c, arm); for (let i = 0; i < c.n; i++) { c.p[i * 3] = c.q[i * 3] = h[0] * (1 - 0.3 * i / c.n); c.p[i * 3 + 1] = c.q[i * 3 + 1] = h[1] - i * c.rest; c.p[i * 3 + 2] = c.q[i * 3 + 2] = h[2] * (1 - 0.3 * i / c.n); } }
+function move(J, c, arm, dt, wake) {
+  const { p, q, n, rest, ph } = c, t = J.t, drag = exp(-dt * 2.6), f = dt * dt, h = anchor(J, c, arm);
   p[0] = q[0] = h[0]; p[1] = q[1] = h[1]; p[2] = q[2] = h[2];
-  const cx = S.x - 0.6 * sin(S.roll) * -1;
+  const cx = J.x + 0.6 * sin(J.roll);
   for (let i = 1; i < n; i++) {
     const j = i * 3, u = i / (n - 1), x = p[j], y = p[j + 1], z = p[j + 2];
     const ax = 0.95 * sin(y * 1.5 + t * 0.75 + ph * 0.25) * u + 0.35 * sin(y * 3.1 - t * 1.1 + ph) * u + S.flowX * 3.2 * (0.4 + u) - (x - cx) * 0.35 + S.leanX * 1.1 * u;
@@ -93,28 +113,34 @@ function move(c, arm, dt, wake) {
 
 // ---------- Ein Zeitschritt
 function step(dt) {
-  S.t += dt; S.phase += dt / PERIOD * (1 + S.kick * 0.9); S.kick *= exp(-dt * 1.1);
-  const c = squeeze(S.phase), p = ((S.phase % 1) + 1) % 1, push = p < 0.3 ? sin(p / 0.3 * PI) : 0;
-  const homeX = 0.16 * sin(S.t * 0.13) + S.leanX * 0.55, homeY = 0.1 * sin(S.t * 0.19) + S.leanY * 0.4;
-  S.vx += ((homeX - S.x) * 1.3 - S.vx * 1.5 + S.flowX * 2.4 - sin(S.roll) * push * 0.5) * dt;
-  S.vy += ((homeY - S.y) * 1.3 - S.vy * 1.5 + S.flowY * 2.4 + push * (0.75 + S.kick * 0.7) - 0.13) * dt;
-  S.x = clamp(S.x + S.vx * dt, -0.7, 0.7); S.y = clamp(S.y + S.vy * dt, -0.6, 0.6);
-  S.vr += ((-S.vx * 0.55 - S.leanX * 0.45 - S.roll) * 2.2 - S.vr * 2) * dt; S.roll += S.vr * dt;
+  S.t += dt;
   const fade = exp(-dt * 1.5); S.flowX *= fade; S.flowY *= fade;
   // Das Wasser strömt immer leicht nach unten (DRIFT); Kippen kommt hinzu, immer entgegen der Kipprichtung (im Gleichgewicht etwa -lean - DRIFT)
   S.flowX = clamp(S.flowX - S.leanX * 1.5 * dt, -1.3, 1.3); S.flowY = clamp(S.flowY - (S.leanY + DRIFT) * 1.5 * dt, -1.3, 1.3);
-  pose();
-  for (const h of hairs) move(h, false, dt, push); for (const a of arms) move(a, true, dt, push);
+  for (const J of jellies) drift(J, dt);
+}
+function drift(J, dt) {
+  if (J.wait >= 0 && (J.wait -= dt) < 0) { J.phase = Math.ceil(J.phase); J.kick = 1; }
+  J.t += dt; J.phase += dt / J.period * (1 + J.kick * 0.9); J.kick *= exp(-dt * 1.1);
+  const p = ((J.phase % 1) + 1) % 1, push = p < 0.3 ? sin(p / 0.3 * PI) : 0;
+  const wayX = 0.5 * sin(J.t * 0.09), wayY = 0.3 * sin(J.t * 0.071 + 1);   // jede zieht langsam ihre eigene Bahn
+  const homeX = wayX + S.leanX * 0.55, homeY = wayY + S.leanY * 0.4;
+  J.vx += ((homeX - J.x) * 1.3 - J.vx * 1.5 + S.flowX * 2.4 - sin(J.roll) * push * 0.5) * dt;
+  J.vy += ((homeY - J.y) * 1.3 - J.vy * 1.5 + S.flowY * 2.4 + push * (0.75 + J.kick * 0.7) - 0.13) * dt;
+  J.x = clamp(J.x + J.vx * dt, wayX - 0.7, wayX + 0.7); J.y = clamp(J.y + J.vy * dt, wayY - 0.6, wayY + 0.6);
+  J.vr += ((-J.vx * 0.55 - S.leanX * 0.45 - J.roll) * 2.2 - J.vr * 2) * dt; J.roll += J.vr * dt;
+  pose(J);
+  for (const h of J.hairs) move(J, h, false, dt, push); for (const a of J.arms) move(J, a, true, dt, push);
 }
 
 // ---------- WebGL
 const VS = `#version 300 es
 layout(location=0) in vec3 p; layout(location=1) in vec3 n; layout(location=2) in vec2 u;
-uniform vec4 view; out vec3 vn; out vec3 vp; out vec2 vu;
-void main(){ vn=n; vp=p; vu=u; float w=9.-p.z; gl_Position=vec4((p.x)*view.x*9.,(p.y+view.z)*view.y*9.,0.,w); gl_PointSize=view.w*u.x*9./w; }`;
+uniform vec4 view; uniform vec3 off; out vec3 vn; out vec3 vp; out vec2 vu;
+void main(){ vn=n; vp=p+off; vu=u; float w=9.-vp.z; gl_Position=vec4(vp.x*view.x*9.,(vp.y+view.z)*view.y*9.,0.,w); gl_PointSize=view.w*u.x*9./w; }`;
 const FS = `#version 300 es
 precision highp float; in vec3 vn; in vec3 vp; in vec2 vu; out vec4 o;
-uniform int kind; uniform vec3 A,B,C; uniform float t,c;
+uniform int kind; uniform vec3 A,B,C; uniform float fog;
 float bump(float d,float w){ return exp(-d*d/(w*w)); }
 void main(){
   vec3 V=normalize(vec3(0.,0.,9.)-vp), N=normalize(vn+1e-6); float f=1.-abs(dot(N,V)); vec3 col=vec3(0.);
@@ -141,6 +167,7 @@ void main(){
     float e=abs(vu.x),l=vu.y; float bead=.75+.25*sin(l*190.);
     col=(C*bump(e,.55)*.95+vec3(1.)*bump(e,.25)*.16)*bead*pow(1.-l,1.15);
   } else { float d=length(gl_PointCoord-.5); col=mix(vec3(.75,.88,1.),A,.35)*smoothstep(.5,0.,d)*vu.y; }
+  col=mix(col,dot(col,vec3(.3,.5,.2))*vec3(.3,.62,1.),fog*.45)*(1.-fog*.62);   // Ferne: dunkler und blauer
   o=vec4(col,1.);
 }`;
 const QV = `#version 300 es
@@ -153,23 +180,24 @@ precision highp float; in vec2 u; out vec4 o; uniform sampler2D a,b,e;
 void main(){ vec3 c=texture(a,u).rgb+texture(b,u).rgb*.55+texture(e,u).rgb*.6; c=1.-exp(-c*1.5); c=pow(c,vec3(.8));
   float n=fract(sin(dot(gl_FragCoord.xy,vec2(12.9898,78.233)))*43758.5453); o=vec4(max(c-.012,0.)+(n-.5)/255.,1.); }`;
 
-if (!gl) { const p = document.createElement('p'); p.textContent = 'Dieser Browser kann die Qualle nicht zeichnen, weil WebGL 2 fehlt.'; canvas.replaceWith(p); }
+if (!gl) { const p = document.createElement('p'); p.textContent = 'Dieser Browser kann die Quallen nicht zeichnen, weil WebGL 2 fehlt.'; canvas.replaceWith(p); }
 else {
   const prog = (v, f) => { const p = gl.createProgram(); for (const [k, s] of [[gl.VERTEX_SHADER, v], [gl.FRAGMENT_SHADER, f]]) { const x = gl.createShader(k); gl.shaderSource(x, s); gl.compileShader(x); if (!gl.getShaderParameter(x, gl.COMPILE_STATUS)) console.error(gl.getShaderInfoLog(x)); gl.attachShader(p, x); } gl.linkProgram(p); const u = {}; for (let i = 0; i < gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS); i++) { const n = gl.getActiveUniform(p, i).name; u[n] = gl.getUniformLocation(p, n); } return { p, u }; };
   let main, blur, blend, vao, vbo, ibo, T = null, W = 0, H = 0, lost = false;
 
   // Netze: Gitter aus Zeilen und Spalten, alle in einem Puffer
-  const grid = (rows, cols) => ({ rows, cols, v: new Float32Array(rows * cols * 8) });
-  const NS = 30, NA = 97, outer = grid(NS, NA), inner = grid(NS, NA), lace = arms.map(() => grid(110, 9)), threads = hairs.map(h => grid(h.n * 2 - 1, 2));
-  const all = [outer, inner, ...lace, ...threads], motes = Array.from({ length: 70 }, () => [rnd() * 2 - 1, rnd() * 2 - 1, rnd() * 5 - 3, 0.5 + rnd(), 0.05 + 0.3 * rnd() ** 2, rnd() * TAU]), dots = new Float32Array(motes.length * 8);
+  const grid = (rows, cols) => ({ rows, cols, v: null });
+  for (const J of jellies) { const { ns, na, rows, cols } = J.lod; J.outer = grid(ns, na); J.inner = grid(ns, na); J.lace = J.arms.map(() => grid(rows, cols)); J.threads = J.hairs.map(h => grid(h.n * 2 - 1, 2)); }
+  const all = jellies.flatMap(J => [J.outer, J.inner, ...J.lace, ...J.threads]), motes = Array.from({ length: 70 }, () => [rnd() * 2 - 1, rnd() * 2 - 1, rnd() * 5 - 3, 0.5 + rnd(), 0.05 + 0.3 * rnd() ** 2, rnd() * TAU]), dots = new Float32Array(motes.length * 8);
   let count = 0, idx = []; for (const g of all) { g.base = count; g.first = idx.length; for (let i = 0; i < g.rows - 1; i++) for (let j = 0; j < g.cols - 1; j++) { const a = count + i * g.cols + j, b = a + g.cols; idx.push(a, b, a + 1, a + 1, b, b + 1); } g.size = idx.length - g.first; count += g.rows * g.cols; }
   const dotBase = count, data = new Float32Array((count + motes.length) * 8);
+  for (const g of all) g.v = data.subarray(g.base * 8, (g.base + g.rows * g.cols) * 8);   // jedes Netz schreibt direkt in den gemeinsamen Puffer
 
   function init() {
     main = prog(VS, FS); blur = prog(QV, BLUR); blend = prog(QV, MIX);
     vao = gl.createVertexArray(); gl.bindVertexArray(vao); vbo = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, vbo); gl.bufferData(gl.ARRAY_BUFFER, data.byteLength, gl.DYNAMIC_DRAW);
     [[3, 0], [3, 12], [2, 24]].forEach(([n, o], i) => { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, n, gl.FLOAT, false, 32, o); });
-    ibo = gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibo); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(idx), gl.STATIC_DRAW); gl.bindVertexArray(null); T = null;
+    ibo = gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibo); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint32Array(idx), gl.STATIC_DRAW); gl.bindVertexArray(null); T = null;
   }
   const target = (w, h) => { const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null); for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v); const f = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, f); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0); return { t, f, w, h }; };
   function size() {
@@ -182,36 +210,58 @@ else {
   }
 
   // Normalen aus den Nachbarpunkten
-  function normals(g) { const { v, rows, cols } = g; for (let i = 0; i < rows; i++) for (let j = 0; j < cols; j++) {
-    const o = (i * cols + j) * 8, a = (max(i - 1, 0) * cols + j) * 8, b = (min(i + 1, rows - 1) * cols + j) * 8, c = (i * cols + max(j - 1, 0)) * 8, d = (i * cols + min(j + 1, cols - 1)) * 8;
+  function normals(g) { const { v, rows, cols } = g, line = cols * 8; for (let i = 0; i < rows; i++) { const back = i ? line : 0, on = i < rows - 1 ? line : 0; for (let j = 0, o = i * line; j < cols; j++, o += 8) {
+    const a = o - back, b = o + on, c = j ? o - 8 : o, d = j < cols - 1 ? o + 8 : o;
     const x = v[b] - v[a], y = v[b + 1] - v[a + 1], z = v[b + 2] - v[a + 2], k = v[d] - v[c], l = v[d + 1] - v[c + 1], m = v[d + 2] - v[c + 2];
-    v[o + 3] = l * z - m * y; v[o + 4] = m * x - k * z; v[o + 5] = k * y - l * x; } }
-  function dome(g, k, drop) { const { v } = g; for (let i = 0; i < NS; i++) for (let j = 0; j < NA; j++) {
-    const a = j / (NA - 1) * TAU, s0 = 0.015 + 0.985 * i / (NS - 1), s = s0 * (1 + (k === 1 ? 0.045 * abs(sin(a * 8)) * s0 ** 8 : 0)), o = (i * NA + j) * 8; bell(s, a, k, tmp); tmp[1] -= drop; put(tmp, wld);
-    v[o] = wld[0]; v[o + 1] = wld[1]; v[o + 2] = wld[2]; v[o + 6] = s0; v[o + 7] = a; } normals(g); }
+    v[o + 3] = l * z - m * y; v[o + 4] = m * x - k * z; v[o + 5] = k * y - l * x; } } }
+  // Glocke ringweise: Form je Ring, die Bogenkante nur als Übergang zwischen zwei Ringformen
+  const rims = {};   // Winkelwerte je Spalte, für alle Glocken gleicher Auflösung gemeinsam
+  const rim = n => rims[n] ??= Array.from({ length: n }, (_, j) => { const a = j / (n - 1) * TAU; return [a, cos(a), sin(a), abs(sin(a * 8)), sin(3 * a), cos(3 * a)]; }).reduce((t, r, j) => (t.set(r, j * 6), t), new Float64Array(n * 6));
+  function dome(J, g, k, drop) {
+    const { v, rows, cols } = g, col = rim(cols), R = J.R, ws = sin(J.t * 0.7), wc = cos(J.t * 0.7);
+    for (let i = 0; i < rows; i++) {
+      const s = 0.015 + 0.985 * i / (rows - 1), s2 = s * (1 + (k === 1 ? 0.045 * s ** 8 : 0));
+      ring(J, s, k, tmp); const r0 = tmp[0], y0 = tmp[1] - drop; ring(J, s2, k, tmp); const r1 = tmp[0] - r0, y1 = tmp[1] - drop - y0, wob = 0.012 * s * s;
+      for (let j = 0, o = i * cols * 8; j < cols; j++, o += 8) {
+        const c = j * 6, e = col[c + 3], r = (r0 + r1 * e) * (1 + wob * (col[c + 4] * wc + col[c + 5] * ws)), x = r * col[c + 1], y = y0 + y1 * e, z = r * col[c + 2];
+        v[o] = R[0] * x + R[1] * y + R[2] * z + J.x; v[o + 1] = R[3] * x + R[4] * y + R[5] * z + J.y; v[o + 2] = R[6] * x + R[7] * y + R[8] * z; v[o + 6] = s; v[o + 7] = col[c];
+      }
+    }
+    normals(g);
+  }
   const P = [0, 0, 0], at = (c, u) => { const f = clamp(u, 0, 1) * (c.n - 1), i = min(f | 0, c.n - 2), k = f - i, p = c.p, a = max(i - 1, 0) * 3, b = i * 3, d = b + 3, e = min(i + 2, c.n - 1) * 3; for (let j = 0; j < 3; j++) { const A = p[a + j], B = p[b + j], C = p[d + j], D = p[e + j]; P[j] = 0.5 * (2 * B + (C - A) * k + (2 * A - 5 * B + 4 * C - D) * k * k + (3 * B - A - 3 * C + D) * k * k * k); } return P; };
   function frill(g, c) { const { v, rows, cols } = g; for (let i = 0; i < rows; i++) {
     const u = i / (rows - 1), [x, y, z] = at(c, u), w = c.w * (0.28 + 1.1 * smooth(0, 0.28, u)) * (1 - u) ** 0.7 + 0.01, tw = c.a + u * 3.2 + 0.5 * sin(S.t * 0.3 + c.ph), cx = cos(tw), cz = sin(tw);
-    for (let j = 0; j < cols; j++) { const e = j / (cols - 1) * 2 - 1, r = abs(e) ** 1.6, side = e < 0 ? 0 : 2.1, wave = sin(u * 62 + side + c.ph - S.t * 0.8) * 0.5 + sin(u * 27 + side * 2 + S.t * 0.5) * 0.4, o = (i * cols + j) * 8, n = wave * r * w * 0.75, h = e * w * (1 + 0.22 * sin(u * 45 + side + c.ph) * r);
-      v[o] = x + cx * h - cz * n; v[o + 1] = y + 0.05 * r * sin(u * 53 + side); v[o + 2] = z + cz * h + cx * n; v[o + 6] = e; v[o + 7] = u; } } normals(g); }
-  function thread(g, c) { const { v, rows } = g; let [lx, ly] = at(c, 0); for (let i = 0; i < rows; i++) {
-    const u = i / (rows - 1); const [x, y, z] = at(c, u); const [nx, ny] = at(c, min(1, u + 0.03)); let dx = nx - lx, dy = ny - ly; const d = sqrt(dx * dx + dy * dy) || 1, w = c.w * (1 - 0.78 * u) * thick; dx = dx / d * w; dy = dy / d * w;
-    const x0 = P; for (let j = 0; j < 2; j++) { const e = j * 2 - 1, o = (i * 2 + j) * 8; v[o] = x - dy * e; v[o + 1] = y + dx * e; v[o + 2] = z; v[o + 5] = 1; v[o + 6] = e; v[o + 7] = u; } lx = x; ly = y; } }
-  let thick = 1;
+    let half = -1, wave = 0, dip = 0, wide = 0;
+    for (let j = 0; j < cols; j++) { const e = j / (cols - 1) * 2 - 1, r = abs(e) ** 1.6, o = (i * cols + j) * 8;
+      if (half !== (e < 0 ? 0 : 1)) { half = e < 0 ? 0 : 1; const side = half * 2.1; wave = sin(u * 62 + side + c.ph - S.t * 0.8) * 0.5 + sin(u * 27 + side * 2 + S.t * 0.5) * 0.4; dip = 0.05 * sin(u * 53 + side); wide = 0.22 * sin(u * 45 + side + c.ph); }   // je Seite einmal
+      const n = wave * r * w * 0.75, h = e * w * (1 + wide * r);
+      v[o] = x + cx * h - cz * n; v[o + 1] = y + dip * r; v[o + 2] = z + cz * h + cx * n; v[o + 6] = e; v[o + 7] = u; } } normals(g); }
+  // Faden: Kettenpunkte, dazwischen je ein geglätteter Zwischenpunkt; die Breite steht quer zur Laufrichtung
+  function thread(g, c, thick) { const { v, rows } = g, { p, n } = c; for (let i = 0; i < rows; i++) {
+    const k = i >> 1, b = k * 3, a = max(k - 1, 0) * 3, d = min(k + 1, n - 1) * 3, e = min(k + 2, n - 1) * 3, u = i / (rows - 1), odd = i & 1;
+    const x = odd ? (9 * (p[b] + p[d]) - p[a] - p[e]) / 16 : p[b], y = odd ? (9 * (p[b + 1] + p[d + 1]) - p[a + 1] - p[e + 1]) / 16 : p[b + 1], z = odd ? (9 * (p[b + 2] + p[d + 2]) - p[a + 2] - p[e + 2]) / 16 : p[b + 2];
+    let dx = p[d] - p[odd ? b : a], dy = p[d + 1] - p[(odd ? b : a) + 1]; const q = c.w * (1 - 0.78 * u) * thick / (sqrt(dx * dx + dy * dy) || 1); dx *= q; dy *= q;
+    for (let j = 0, o = i * 16; j < 2; j++, o += 8) { const f = j * 2 - 1; v[o] = x - dy * f; v[o + 1] = y + dx * f; v[o + 2] = z; v[o + 5] = 1; v[o + 6] = f; v[o + 7] = u; } } }
 
   function draw() {
     if (lost) return; size();
-    const ar = W / H, scale = min(1 / 2.95, ar / 1.72), vx = scale / ar, vy = scale, mid = 1.28;   // die ganze Qualle passt groß und mittig ins Bild
-    thick = clamp(1.5 / (scale * H * 0.5 * 0.014) , 1, 2.2);
-    dome(outer, 1, 0); dome(inner, 0.83, 0.02); arms.forEach((a, i) => frill(lace[i], a)); hairs.forEach((h, i) => thread(threads[i], h));
-    for (const g of all) data.set(g.v, g.base * 8);
-    motes.forEach((m, i) => { m[0] += S.flowX * 0.004; m[1] -= 0.0004 * calm + S.vy * 0.0012 - S.flowY * 0.004; for (const k of [0, 1]) m[k] = ((m[k] + 1.1) % 2.2 + 2.2) % 2.2 - 1.1; const w = (9 - m[2]) / 9, o = i * 8; dots[o] = (m[0] + 0.02 * sin(S.t * 0.3 + m[5])) / vx * w; dots[o + 1] = m[1] / vy * w - mid; dots[o + 2] = m[2]; dots[o + 6] = m[3]; dots[o + 7] = m[4] * (0.7 + 0.3 * sin(S.t * 0.8 + m[5])); });
+    const ar = W / H, scale = min(1 / 2.95, ar / 1.72), vx = scale / ar, vy = scale, mid = 1.28;   // eine Qualle in Tiefe 0 passt ganz ins Bild
+    for (const J of jellies) {
+      const far = (9 - J.z) / 9, thick = clamp(1.5 * far / (scale * H * 0.5 * 0.014), 1, 2.2 * far);
+      J.off[0] = J.at[0] / vx * far; J.off[1] = J.at[1] / vy * far;
+      J.spot = [(J.x + J.off[0]) * vx / far, (J.y + J.off[1] + mid) * vy / far, 1.5 * vy / far];   // Glocke im Bild, fürs Antippen
+      dome(J, J.outer, 1, 0); dome(J, J.inner, 0.83, 0.02); J.arms.forEach((a, i) => frill(J.lace[i], a)); J.hairs.forEach((h, i) => thread(J.threads[i], h, thick));
+    }
+    motes.forEach((m, i) => { m[0] += S.flowX * 0.004; m[1] -= 0.0004 * calm - S.flowY * 0.004; for (const k of [0, 1]) m[k] = ((m[k] + 1.1) % 2.2 + 2.2) % 2.2 - 1.1; const w = (9 - m[2]) / 9, o = i * 8; dots[o] = (m[0] + 0.02 * sin(S.t * 0.3 + m[5])) / vx * w; dots[o + 1] = m[1] / vy * w - mid; dots[o + 2] = m[2]; dots[o + 6] = m[3]; dots[o + 7] = m[4] * (0.7 + 0.3 * sin(S.t * 0.8 + m[5])); });
     data.set(dots, dotBase * 8);
     gl.bindFramebuffer(gl.FRAMEBUFFER, T.ms); gl.viewport(0, 0, W, H); gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE);
     gl.useProgram(main.p); const u = main.u, h = S.t / ROUND; gl.bindVertexArray(vao); gl.bindBuffer(gl.ARRAY_BUFFER, vbo); gl.bufferSubData(gl.ARRAY_BUFFER, 0, data);
-    gl.uniform4f(u.view, vx, vy, mid, 5 * H / canvas.clientHeight); gl.uniform3fv(u.A, hue(h)); gl.uniform3fv(u.B, hue(h + 0.42)); gl.uniform3fv(u.C, hue(h + 0.2));
-    const run = (k, gs) => { gl.uniform1i(u.kind, k); const a = gs[0].first, n = gs.reduce((s, g) => s + g.size, 0); gl.drawElements(gl.TRIANGLES, n, gl.UNSIGNED_SHORT, a * 2); };
-    gl.uniform1i(u.kind, 4); gl.drawArrays(gl.POINTS, dotBase, motes.length); run(3, threads); run(2, lace); run(1, [inner]); run(0, [outer]);
+    gl.uniform4f(u.view, vx, vy, mid, 5 * H / canvas.clientHeight);
+    const tint = h => { gl.uniform3fv(u.A, hue(h)); gl.uniform3fv(u.B, hue(h + 0.42)); gl.uniform3fv(u.C, hue(h + 0.2)); };
+    const run = (k, gs) => { gl.uniform1i(u.kind, k); const a = gs[0].first, n = gs.reduce((s, g) => s + g.size, 0); gl.drawElements(gl.TRIANGLES, n, gl.UNSIGNED_INT, a * 4); };
+    tint(h); gl.uniform3f(u.off, 0, 0, 0); gl.uniform1f(u.fog, 0); gl.uniform1i(u.kind, 4); gl.drawArrays(gl.POINTS, dotBase, motes.length);
+    for (const J of jellies) { tint(h + J.hue); gl.uniform3fv(u.off, J.off); gl.uniform1f(u.fog, clamp(-J.z / 18, 0, 1)); run(3, J.threads); run(2, J.lace); run(1, [J.inner]); run(0, [J.outer]); }
     gl.bindVertexArray(null); gl.disable(gl.BLEND);
     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, T.ms); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, T.s.f); gl.blitFramebuffer(0, 0, W, H, 0, 0, W, H, gl.COLOR_BUFFER_BIT, gl.NEAREST);
     const pass = (from, to, dx, dy) => { gl.bindFramebuffer(gl.FRAMEBUFFER, to.f); gl.viewport(0, 0, to.w, to.h); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, from.t); gl.uniform2f(blur.u.d, dx / to.w, dy / to.h); gl.drawArrays(gl.TRIANGLES, 0, 3); };
@@ -223,7 +273,12 @@ else {
 
   // ---------- Finger, Maus, Neigung
   let drag = null, tiltX = 0, tiltY = 0, restB = null;
-  const swim = () => { S.phase = Math.ceil(S.phase); S.kick = 1; };
+  const swim = () => { for (const J of jellies) J.wait = rnd() * 0.7; };   // alle, leicht versetzt
+  // Tippen meint die nächstgelegene Qualle; große, nahe Glocken zählen weiter
+  const poke = e => {
+    const x = e.clientX / canvas.clientWidth * 2 - 1, y = 1 - e.clientY / canvas.clientHeight * 2, ar = canvas.clientWidth / canvas.clientHeight;
+    const dist = J => Math.hypot((x - J.spot[0]) * ar, y - J.spot[1]) / J.spot[2]; jellies.reduce((a, b) => dist(b) < dist(a) ? b : a).wait = 0;
+  };
   // Neigung wirkt nur dort, wo der Browser der Seite die Sensoren gibt
   // Drehung des Bildschirms gegenüber dem Hochformat, denn auf das Hochformat beziehen sich die Sensoren.
   // window.orientation zuerst: screen.orientation.angle zählt am iPad ab dem Querformat und passt dort nicht zu den Sensoren
@@ -242,7 +297,7 @@ else {
   };
   addEventListener('deviceorientation', tilt);
   for (const k of ['orientationchange', 'resize']) addEventListener(k, () => { restB = null; });
-  // Schütteln: ein kräftiger Ruck lässt sie losschwimmen und schiebt das Wasser mit
+  // Schütteln: ein kräftiger Ruck lässt alle losschwimmen und schiebt das Wasser mit
   let shook = 0;
   addEventListener('devicemotion', e => {
     const m = e.acceleration; if (!m || m.x == null) return;
@@ -257,9 +312,9 @@ else {
       try { E?.requestPermission?.().then(r => { if (r !== 'granted') asked = false; }).catch(() => { asked = false; }); } catch { asked = false; }
     }
   };
-  // Tippen: ein Schwimmstoß (Ziehen bewegt das Wasser nicht mehr, das macht jetzt das Kippen)
+  // Tippen: ein Schwimmstoß für die nächstgelegene Qualle (Ziehen bewegt das Wasser nicht mehr, das macht jetzt das Kippen)
   canvas.addEventListener('pointerdown', () => { drag = true; });
-  // Bildschirm anlassen, solange die Qualle sichtbar ist. iOS gibt die Sperre beim Wegwechseln frei, darum bei Rückkehr neu anfordern
+  // Bildschirm anlassen, solange die Quallen sichtbar sind. iOS gibt die Sperre beim Wegwechseln frei, darum bei Rückkehr neu anfordern
   let awake = null, waking = false;
   const stayAwake = async () => {
     if (awake || waking || document.visibilityState !== 'visible' || !navigator.wakeLock) return;
@@ -268,12 +323,12 @@ else {
     waking = false;
   };
   document.addEventListener('visibilitychange', stayAwake); addEventListener('pageshow', stayAwake); stayAwake();
-  const up = e => { if (e.type === 'pointerup') { ask(); stayAwake(); if (drag) swim(); } drag = false; };
+  const up = e => { if (e.type === 'pointerup') { ask(); stayAwake(); if (drag) poke(e); } drag = false; };
   canvas.addEventListener('pointerup', up); canvas.addEventListener('pointercancel', up); canvas.addEventListener('click', ask); addEventListener('touchend', ask);
   addEventListener('keydown', e => { if (e.key === ' ' || e.key === 'Enter') swim(); const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] }[e.key]; if (d) { S.flowX = clamp(S.flowX + d[0] * 0.4, -1.3, 1.3); S.flowY = clamp(S.flowY + d[1] * 0.4, -1.3, 1.3); } });
   canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); lost = true; }); canvas.addEventListener('webglcontextrestored', () => { lost = false; init(); });
 
-  init(); pose(); hairs.forEach(h => settle(h, false)); arms.forEach(a => settle(a, true)); for (let i = 0; i < 400; i++) step(1 / 60);
+  init(); for (const J of jellies) { pose(J); J.hairs.forEach(h => settle(J, h, false)); J.arms.forEach(a => settle(J, a, true)); } for (let i = 0; i < 240; i++) step(1 / 60);
   let last = 0, rest = 0;
   const advance = sec => { rest += sec; while (rest >= 1 / 60) { S.leanX += (tiltX - S.leanX) * 0.05; S.leanY += (tiltY - S.leanY) * 0.05; step(1 / 60); rest -= 1 / 60; } };
   const loop = now => { advance(min(0.05, (now - last) / 1000) * calm); last = now; draw(); requestAnimationFrame(loop); };
