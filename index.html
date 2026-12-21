@@ -225,13 +225,20 @@ else {
   let drag = null, tiltX = 0, tiltY = 0, restB = null;
   const swim = () => { S.phase = Math.ceil(S.phase); S.kick = 1; };
   // Neigung wirkt nur dort, wo der Browser der Seite die Sensoren gibt
-  // Im Querformat sind die Achsen des Geräts gegenüber dem Bildschirm vertauscht
-  const turn = () => (((screen.orientation?.angle ?? globalThis.orientation ?? 0) % 360) + 360) % 360;
+  // Drehung des Bildschirms gegenüber dem Hochformat, denn auf das Hochformat beziehen sich die Sensoren.
+  // window.orientation zuerst: screen.orientation.angle zählt am iPad ab dem Querformat und passt dort nicht zu den Sensoren
+  const turn = () => (((globalThis.orientation ?? screen.orientation?.angle ?? 0) % 360) + 360) % 360;
+  // Geräteachsen (x, y) in Bildschirmachsen [nach rechts, nach oben] umrechnen
+  const onScreen = (x, y, a = turn()) => a === 90 ? [-y, x] : a === 270 ? [y, -x] : a === 180 ? [-x, -y] : [x, y];
+  let lastTurn = null;
   const tilt = e => {
     if (e.gamma == null || e.beta == null) return;
-    const a = turn(); let side = e.gamma, fore = e.beta;
-    if (a === 90) { side = e.beta; fore = -e.gamma; } else if (a === 270) { side = -e.beta; fore = e.gamma; } else if (a === 180) { side = -e.gamma; fore = -e.beta; }
-    restB ??= fore; restB += (fore - restB) * 0.004; tiltX = clamp(side / 35, -1, 1); tiltY = clamp((restB - fore) / 35, -1, 1);
+    const a = turn(); if (a !== lastTurn) { lastTurn = a; restB = null; }
+    // Richtung "oben" im Raum statt roher Winkel: springt nicht, wenn das Gerät fast senkrecht steht
+    const b = e.beta * PI / 180, g = e.gamma * PI / 180, [r, u] = onScreen(-cos(b) * sin(g), sin(b), a), z = cos(b) * cos(g);
+    const side = -Math.asin(clamp(r, -1, 1)) * 180 / PI, fore = Math.atan2(u, z) * 180 / PI, wrap = d => ((d + 540) % 360 + 360) % 360 - 180;
+    restB ??= fore; restB = wrap(restB + wrap(fore - restB) * 0.004);
+    tiltX = clamp(side / 35, -1, 1); tiltY = clamp(wrap(restB - fore) / 35, -1, 1) * min(1, 2 * Math.hypot(u, z));   // hochkant auf der Seite ist vor/zurück unbestimmt
   };
   addEventListener('deviceorientation', tilt);
   for (const k of ['orientationchange', 'resize']) addEventListener(k, () => { restB = null; });
@@ -240,7 +247,7 @@ else {
   addEventListener('devicemotion', e => {
     const m = e.acceleration; if (!m || m.x == null) return;
     const f = sqrt(m.x * m.x + m.y * m.y + m.z * m.z), now = performance.now();
-    if (f > 13 && now - shook > 1200) { shook = now; swim(); const a = turn(), sx = a === 90 ? m.y : a === 270 ? -m.y : a === 180 ? -m.x : m.x, sy = a === 90 ? -m.x : a === 270 ? m.x : a === 180 ? -m.y : m.y; S.flowX = clamp(S.flowX - sx * 0.05, -1.3, 1.3); S.flowY = clamp(S.flowY - sy * 0.05, -1.3, 1.3); }
+    if (f > 13 && now - shook > 1200) { shook = now; swim(); const [sx, sy] = onScreen(m.x, m.y); S.flowX = clamp(S.flowX - sx * 0.05, -1.3, 1.3); S.flowY = clamp(S.flowY - sy * 0.05, -1.3, 1.3); }
   });
   // iOS fragt erst nach einer Berührung, ob die Seite die Bewegungssensoren lesen darf
   let asked = false;
